@@ -1,0 +1,10 @@
+parameters:
+    level: 8
+    phpVersion: 80500
+    paths:
+        - src
+        - tests
+        - pages
+    tmpDir: var/phpstan
+    # public methods validate their arguments for callers without static analysis
+    treatPhpDocTypesAsCertain: false

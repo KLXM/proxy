@@ -1,0 +1,28 @@
+# Checks without a REDAXO installation on every push and pull request.
+name: Checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  php:
+    name: PHP lint, static analysis and unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: mbstring, intl, zlib
+          coverage: none
+      - run: composer install --no-interaction --no-progress
+      - name: Lint
+        run: find src tests -name '*.php' -print0 | xargs -0 -n1 php -l
+      - name: PHPStan
+        run: vendor/bin/phpstan analyse -c phpstan.dist.neon --no-progress
+      - name: Unit tests (allow list, fetching, cache, endpoint)
+        run: vendor/bin/phpunit -c phpunit.dist.xml

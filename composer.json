@@ -1,0 +1,66 @@
+{
+    "name": "klxm/proxy",
+    "description": "Central proxy for external resources in REDAXO 6: addons register their sources (allowed addresses, cache lifetime, size limits), the browser only talks to the own server; overview under System",
+    "homepage": "https://github.com/KLXM/proxy",
+    "type": "redaxo-addon",
+    "license": "MIT",
+    "keywords": [
+        "redaxo",
+        "redaxo-addon",
+        "redaxo6",
+        "proxy",
+        "cache",
+        "privacy"
+    ],
+    "authors": [
+        {
+            "name": "Thomas Skerbis",
+            "homepage": "https://github.com/skerbis",
+            "role": "Lead"
+        },
+        {
+            "name": "KLXM Crossmedia GmbH",
+            "homepage": "https://klxm.de"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/KLXM/proxy/issues",
+        "source": "https://github.com/KLXM/proxy"
+    },
+    "require": {
+        "php": "^8.5",
+        "redaxo/core": "^6.0@dev",
+        "symfony/http-client": "^8.1"
+    },
+    "require-dev": {
+        "phpstan/phpstan": "^2.1",
+        "phpunit/phpunit": "^12.5 || ^13.1"
+    },
+    "autoload": {
+        "psr-4": {
+            "Klxm\\Proxy\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Klxm\\Proxy\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "sort-packages": true,
+        "allow-plugins": {
+            "redaxo/composer-plugin": true,
+            "symfony/runtime": true
+        }
+    },
+    "extra": {
+        "redaxo": {
+            "addon-class": "Klxm\\Proxy\\ProxyAddon"
+        },
+        "branch-alias": {
+            "dev-main": "1.x-dev"
+        }
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true
+}
