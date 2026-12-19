@@ -113,6 +113,193 @@ Vorschaubilder und oEmbed-Daten von YouTube und Vimeo, nur für den Server (`i.y
 `www.youtube.com/oembed`, `vimeo.com/api/oembed.json`, `i.vimeocdn.com/video/`). Video-Player, Consent-Platzhalter und
 Editor teilen sich so einen Cache: Jedes Bild wird einmal geholt.
 
+## Beispiele
+
+### Bilder eines anderen Servers im Template
+
+Bilder eines Partners oder einer Bilddatenbank, ohne dass der Browser der Besucher dort anfragt. Die Content Security
+Policy der Website braucht dann nur `img-src 'self'`.
+
+```php
+#[AsProxySource('partner', label: 'Bilder des Partners')]
+final class PartnerImages implements ProxySource
+{
+    public function configure(ProxySourceBuilder $s): void
+    {
+        $s->allow('https://cdn.example.org/images/')
+          ->types('image/jpeg', 'image/png', 'image/webp')
+          ->maxBytes(5 * 1024 * 1024)
+          ->ttl(7 * 86400);
+    }
+}
+```
+
+```php
+<img src="<?= escape(Proxy::url('partner', 'https://cdn.example.org/images/logo.png')) ?>" alt="Partner">
+```
+
+### JSON-API auf dem Server (z. B. Wetter)
+
+`serverOnly()`: Der Endpunkt antwortet für diese Quelle nicht, abgerufen wird nur im PHP-Code. Fällt der Anbieter aus,
+kommt die letzte Antwort aus dem Cache (`fresh` ist dann `false`); gibt es keine, liefert `get()` `null`.
+
+```php
+#[AsProxySource('weather', label: 'Wetter')]
+final class WeatherSource implements ProxySource
+{
+    public function configure(ProxySourceBuilder $s): void
+    {
+        $s->serverOnly()
+          ->allow('https://api.open-meteo.com/v1/forecast')
+          ->types('application/json')
+          ->ttl(30 * 60);                       // eine halbe Stunde
+    }
+}
+```
+
+```php
+$data = Proxy::get('https://api.open-meteo.com/v1/forecast?latitude=51.43&longitude=6.77&current=temperature_2m', 'weather')?->json();
+echo null !== $data ? round($data['current']['temperature_2m']) . ' °C' : '';
+```
+
+### API mit Schlüssel – der Schlüssel bleibt auf dem Server
+
+Header der Quelle gehen bei jeder Anfrage mit, erscheinen aber nie im Browser. Mit `serverOnly()` lässt sich der
+Endpunkt auch nicht als offener Zugang zur bezahlten API missbrauchen.
+
+```php
+public function configure(ProxySourceBuilder $s): void
+{
+    $key = (string) MyAddon::instance()->getConfig('api_key');
+
+    $s->serverOnly()
+      ->allow('https://api.example.org/v2/')
+      ->types('application/json')
+      ->header('Authorization', 'Bearer ' . $key)
+      ->header('Accept', 'application/json')
+      ->rateLimit(0);                            // nur der Server fragt, keine Grenze je Besucher nötig
+}
+```
+
+### Im Browser per JavaScript
+
+`Proxy::endpoint()` liefert die Adresse ohne `url`; das Skript hängt die Zieladresse an. Nur Quellen ohne
+`serverOnly()`.
+
+```php
+<div data-search-endpoint="<?= escape(Proxy::endpoint('geo')) ?>"></div>
+```
+
+```js
+const base = el.dataset.searchEndpoint;
+const res = await fetch(base + '&url=' + encodeURIComponent('https://geo.example.org/search?q=' + encodeURIComponent(q)));
+const hits = res.ok ? await res.json() : [];
+```
+
+### Lebensdauer je Adresse
+
+Kacheln ändern sich selten, Suchergebnisse öfter:
+
+```php
+->ttl(static fn (string $url): int => match (true) {
+    str_contains($url, '/tiles/') => 30 * 86400,
+    str_contains($url, '/search') => 3600,
+    default => 86400,
+})
+```
+
+### Unveränderliche Dateien im Browser
+
+Für Adressen mit Version im Pfad darf der Browser die Antwort ein Jahr behalten, ohne nachzufragen:
+
+```php
+->browserCache(static fn (string $url, string $type, int $ttl): string => preg_match('~/v\d+(\.\d+)*/~', $url)
+    ? 'public, max-age=31536000, immutable'
+    : 'public, max-age=' . min($ttl, 86400))
+```
+
+### Antwort vor dem Speichern bereinigen
+
+`process()` bekommt Body, Inhaltstyp und Adresse; das Ergebnis wird gespeichert und ausgeliefert. Wirft die Funktion
+einen Fehler, gilt die unveränderte Antwort.
+
+```php
+->process(static function (string $body, string $type, string $url): string {
+    if ('application/json' !== $type) {
+        return $body;
+    }
+    $data = json_decode($body, true);
+    unset($data['tracking'], $data['analytics']);   // nichts weitergeben, was niemand braucht
+
+    return (string) json_encode($data);
+})
+```
+
+### Abfragen als POST, mit Abstand oder längerem Zeitlimit
+
+Lange Abfragen passen nicht in eine Adresse, und manche Dienste erlauben nur eine Anfrage je Sekunde. Mit `request()`
+wird aus der Adresse eine eigene Anfrage; der Cache gilt weiter für die Adresse.
+
+```php
+->request(static fn (string $url): ?ProxyRequest => match (true) {
+    // Overpass: Abfrage im Body statt in der Adresse, darf länger dauern, ein Zeitlimit pausiert den Host nicht
+    str_starts_with($url, 'https://overpass.example.org/api/interpreter?data=') => new ProxyRequest(
+        'https://overpass.example.org/api/interpreter',
+        method: 'POST',
+        body: 'data=' . rawurlencode(rawurldecode(substr($url, strpos($url, '=') + 1))),
+        headers: ['Content-Type' => 'application/x-www-form-urlencoded'],
+        timeout: 25,
+        pauseOnFailure: false,
+    ),
+    // Geocoder mit Nutzungsregeln: höchstens eine Anfrage je Sekunde, über alle PHP-Prozesse
+    str_starts_with($url, 'https://geocoder.example.org/') => new ProxyRequest($url, timeout: 8, minInterval: 1.0),
+    default => null,   // normale GET-Anfrage
+})
+```
+
+### Bereiche ausnehmen
+
+```php
+$s->allow('https://media.example.org/')
+  ->disallow('https://media.example.org/private/', 'https://media.example.org/admin/');
+```
+
+### Vorfüllen per Cronjob
+
+Damit wichtige Inhalte auch bei einem Ausfall des Anbieters da sind und die erste Anfrage schnell ist:
+
+```php
+use Redaxo\Core\Cronjob\AsCronjob;
+
+#[AsCronjob('partner_warm', '15 4 * * *')]
+public static function warm(): void
+{
+    foreach (Partner::imageUrls() as $url) {
+        Proxy::warm($url, 'partner');   // cached | fetched | failed | forbidden | paused
+    }
+}
+```
+
+### Datenschutzerklärung
+
+`Proxy::hosts()` nennt alle Hosts, die der Server abfragt – nützlich für einen automatisch aktuellen Absatz
+„Externe Dienste“:
+
+```php
+foreach (Proxy::hosts() as $host) {
+    echo '<li>' . escape($host) . '</li>';
+}
+```
+
+### Prüfen
+
+```bash
+php bin/console proxy:fetch "https://cdn.example.org/images/logo.png"   # Quelle, Typ, Größe, aus dem Cache oder neu
+php bin/console proxy:stats
+```
+
+Auf *System › Proxy* zeigt „Adresse prüfen“, welche Quelle eine Adresse erlaubt, ohne sie abzurufen.
+
 ## Quellen anderer AddOns anpassen
 
 Extension Point `PROXY_SOURCE` (Klasse `ProxySourceConfig`), Subject ist der Builder:
